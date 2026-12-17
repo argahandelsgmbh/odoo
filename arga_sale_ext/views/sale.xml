@@ -8,7 +8,10 @@
             <field name="arch" type="xml">
                 <xpath expr="//field[@name='user_id']" position="after">
                      <field name="commitment_date" optional="show"/>
-                    <field name="stock_val" optional="show"/>
+                    <field name="stock_val" optional="show" widget="badge"
+                           decoration-success="stock_val == 'stock'"
+                           decoration-danger="stock_val == 'order'"
+                           decoration-warning="stock_val == 'mixed'"/>
                     <field name="batch_payment_id" optional="show"/>
                      <field name="sale_order_status" optional="show"/>
                 </xpath>
@@ -22,7 +25,10 @@
             <field name="arch" type="xml">
                 <xpath expr="//field[@name='state']" position="after">
                      <field name="commitment_date" optional="show"/>
-                    <field name="stock_val" optional="show"/>
+                    <field name="stock_val" optional="show" widget="badge"
+                           decoration-success="stock_val == 'stock'"
+                           decoration-danger="stock_val == 'order'"
+                           decoration-warning="stock_val == 'mixed'"/>
                      <field name="sale_order_status" optional="show"/>
                      <field name="batch_payment_id" optional="show"/>
                 </xpath>
@@ -37,7 +43,7 @@
 
                 <xpath expr="//field[@name='payment_term_id']" position="after">
                     <field name="commitment_date" readonly="0" context="{'from_sale': True}"/>
-                     <field name="stock_val" optional="show"/>
+                     <field name="stock_val" required="not id or stock_val != False"/>
                      <field name="sale_order_status" optional="show"/>
                      <field name="po_receipt_status"/>
                 </xpath>
