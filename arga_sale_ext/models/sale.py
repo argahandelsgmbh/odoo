@@ -62,11 +62,12 @@ class SaleOrderInh(models.Model):
     @api.depends('sale_order_status', 'arga_remaining_status')
     def _compute_arga_colors(self):
         palette = {
-            'available_stock': 10, 'ready_warehouse': 10, 'part_stock': 10, 'stock': 10,
+            # Sales tags: 3- LB (lilac), TLB (yellow), 2- Üretimde (orange).
+            'available_stock': 11, 'ready_warehouse': 11, 'part_stock': 11, 'stock': 11,
             'tlb': 3, 'part_tlb': 3, 'appointment': 4, 'production': 2, 'order': 2,
             'partial_received': 2, 'part_order': 2, 'mixed': 2, 'part_mixed': 2,
             'check_stock': 1, 'check_dispatch': 1, 'part_delivered': 1,
-            'check': 1, 'part_check': 1, 'delivered': 0,
+            'check': 1, 'part_check': 1, 'delivered': 10,
         }
         for order in self:
             order.arga_workflow_color = palette.get(order.sale_order_status, 0)
