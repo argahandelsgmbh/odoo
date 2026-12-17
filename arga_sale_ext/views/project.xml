@@ -7,10 +7,24 @@
             <field name="inherit_id" ref="project.view_task_form2"/>
             <field name="arch" type="xml">
                 <xpath expr="//field[@name='user_ids']" position="after">
-                    <field name="delivery_date"  />
+                    <field name="sale_order_id" invisible="1"/>
+                    <field name="is_closed" invisible="1"/>
+                    <field name="delivery_date" invisible="sale_order_id and not is_closed" readonly="is_closed"/>
+                    <field name="arga_appointment" invisible="not sale_order_id or is_closed"/>
                 </xpath>
             </field>
         </record>
 
+        <record id="arga_project_appointment_form" model="ir.ui.view">
+            <field name="name">project.project.appointment</field>
+            <field name="model">project.project</field>
+            <field name="inherit_id" ref="project.edit_project"/>
+            <field name="arch" type="xml">
+                <xpath expr="//field[@name='partner_id']" position="after">
+                    <field name="sale_order_id" invisible="1"/>
+                    <field name="arga_appointment" invisible="not sale_order_id"/>
+                </xpath>
+            </field>
+        </record>
     </data>
 </odoo>
