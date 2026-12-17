@@ -22,6 +22,10 @@ class SaleOrderInh(models.Model):
     commitment_date = fields.Datetime('Liefertermin Bestätigt', copy=False)
     batch_payment_id = fields.Many2one('account.batch.payment')
 
+    arga_purchase_ids = fields.Many2many(
+        'purchase.order', 'arga_approval_so_po_rel', 'so_id', 'po_id',
+        readonly=True, copy=False)
+
     sale_order_status = fields.Selection([
         ('waiting_purchase', 'Waiting for Purchase'),
         ('production', 'In Production'),
@@ -30,84 +34,73 @@ class SaleOrderInh(models.Model):
         ('available_stock', 'Available from Stock'),
         ('delivery_planned', 'Delivery Planned'),
         ('delivered', 'Delivered'),
-    ], string="Workflow Status", compute="_compute_sale_order_status", store=True)
-
+        ('part_delivered', 'Teillieferung'),
+        ('appointment_risk', 'Termin prüfen – Ware nicht bereit'),
+        ('check_stock', 'Bestand prüfen'),
+        ('check_dispatch', 'Lieferung prüfen'),
+        ('rfq', 'Anfrage offen'),
+    ], string='Workflow Status', compute='_compute_sale_order_status', store=True)
 
     def action_recompute_sale_order_status(self):
-        for order in self:
-            order._compute_sale_order_status()
-
+        self._compute_sale_order_status()
 
     @api.depends(
-        'state',
-        'stock_val',
-        'order_line.qty_delivered',
+        'state', 'stock_val', 'commitment_date', 'company_id',
+        'order_line.product_id.type', 'order_line.is_downpayment',
+        'order_line.product_uom_qty', 'order_line.product_uom_id',
+        'order_line.qty_delivered', 'order_line.display_type',
+        'order_line.move_ids.state', 'order_line.move_ids.product_uom_qty',
+        'order_line.move_ids.product_uom', 'order_line.move_ids.location_dest_id.usage',
+        'picking_ids.state', 'arga_purchase_ids.state', 'arga_purchase_ids.receipt_status',
     )
     def _compute_sale_order_status(self):
-        PurchaseOrder = self.env['purchase.order']
-
         for order in self:
-            order.sale_order_status = False
+            order.sale_order_status = order._arga_dispatch_status()
 
-            if order.state not in ('sale', 'done'):
-                continue
+    def _arga_dispatch_status(self):
+        self.ensure_one()
+        if self.state not in ('sale', 'done'):
+            return False
+        goods = self.order_line.filtered(lambda line: (
+            not line.display_type and not line.is_downpayment
+            and line.product_id.type == 'consu' and line.product_uom_qty > 0))
+        if not goods:
+            return False
+        outstanding = goods.filtered(lambda line: line.product_uom_id.compare(
+            line.qty_delivered, line.product_uom_qty) < 0)
+        if not outstanding:
+            return 'delivered'
+        if any(line.product_uom_id.compare(line.qty_delivered, 0) > 0 for line in goods):
+            return 'part_delivered'
+        ready = all(self._arga_line_reserved(line) for line in outstanding)
+        if self.commitment_date:
+            return 'delivery_planned' if ready else 'appointment_risk'
+        if ready:
+            return 'available_stock' if self.stock_val == 'stock' else 'ready_warehouse'
+        if self.stock_val == 'stock':
+            return 'check_stock'
+        purchases = self.arga_purchase_ids.filtered(lambda po: po.state != 'cancel')
+        if not purchases:
+            return 'waiting_purchase'
+        confirmed = purchases.filtered(lambda po: po.state in ('purchase', 'done'))
+        if not confirmed:
+            return 'rfq'
+        if all(po.receipt_status == 'full' for po in purchases):
+            return 'check_dispatch'
+        if any(po.receipt_status in ('full', 'partial') for po in confirmed):
+            return 'partial_received'
+        return 'production'
 
-            # Delivered
-            if order.order_line and all(
-                    line.display_type or line.qty_delivered >= line.product_uom_qty
-                    for line in order.order_line
-            ):
-                order.sale_order_status = 'delivered'
-                continue
-
-            # 100% Stock
-            if order.stock_val == 'stock':
-                order.sale_order_status = 'available_stock'
-                continue
-
-            # Find PO created from this Sale Order
-            purchase_orders = PurchaseOrder.search([
-                ('origin', '=', order.name)
-            ])
-
-            # No PO created
-            if not purchase_orders:
-                order.sale_order_status = 'waiting_purchase'
-                continue
-
-            receipt_statuses = purchase_orders.mapped('receipt_status')
-
-            # Partial received
-            if any(status == 'partial' for status in receipt_statuses):
-                order.sale_order_status = 'partial_received'
-                continue
-
-            # Fully received
-            if receipt_statuses and all(
-                    status == 'full' for status in receipt_statuses
-            ):
-                outgoing = order.picking_ids.filtered(
-                    lambda p: p.picking_type_id.code == 'outgoing'
-                              and p.state not in ('done', 'cancel')
-                )
-
-                if outgoing:
-                    # Check if delivery is ready (stock reserved/available)
-                    ready_delivery = outgoing.filtered(
-                        lambda p: p.state in ('assigned', 'confirmed')
-                    )
-
-                    if ready_delivery:
-                        order.sale_order_status = 'delivery_planned'
-                    else:
-                        order.sale_order_status = 'ready_warehouse'
-                else:
-                    order.sale_order_status = 'ready_warehouse'
-
-                continue
-
-            # PO exists but nothing received
-            order.sale_order_status = 'production'
+    @api.model
+    def _arga_line_reserved(self, line):
+        moves = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')
+                                       and m.location_dest_id.usage == 'customer'
+                                       and m.product_uom_qty > 0)
+        if not moves or any(m.state != 'assigned' or m.product_id != line.product_id for m in moves):
+            return False
+        reserved = sum(m.product_uom._compute_quantity(
+            m.product_uom_qty, line.product_uom_id, round=False) for m in moves)
+        return line.product_uom_id.compare(reserved, line.product_uom_qty - line.qty_delivered) >= 0
 
     po_receipt_status = fields.Selection([
         ('pending', 'Not Received'),
@@ -116,11 +109,10 @@ class SaleOrderInh(models.Model):
     ], string='Receipt Status',
         compute='_compute_receipt_status')
 
+    @api.depends('arga_purchase_ids.state', 'arga_purchase_ids.receipt_status')
     def _compute_receipt_status(self):
         for order in self:
-            purchase_orders = self.env['purchase.order'].search([
-                ('origin', '=', order.name)
-            ])
+            purchase_orders = order.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
 
             if not purchase_orders:
                 order.po_receipt_status = 'pending'
@@ -205,28 +197,28 @@ class SaleOrderInh(models.Model):
         self.write({'commitment_date': stamp.astimezone(pytz.utc).replace(tzinfo=None)})
 
 
-class StockPicking(models.Model):
-    _inherit = 'stock.picking'
+class ArgaPurchaseWorkflow(models.Model):
+    _inherit = 'purchase.order'
 
-    def button_validate(self):
-        res = super().button_validate()
+    arga_source_orders = fields.Many2many(
+        'sale.order', 'arga_approval_so_po_rel', 'po_id', 'so_id',
+        compute='_compute_arga_source_orders', store=True, copy=False)
 
-        sale_orders = self.env['sale.order']
-
-        for picking in self:
-            if picking.picking_type_id.code == 'incoming' and picking.purchase_id:
-                origin = picking.purchase_id.origin
-
-                if origin:
-                    orders = self.env['sale.order'].search([
-                        ('name', '=', origin)
-                    ])
-                    sale_orders |= orders
-
-        if sale_orders:
-            sale_orders._compute_sale_order_status()
-
-        return res
+    @api.depends('origin', 'company_id')
+    def _compute_arga_source_orders(self):
+        # The RFQ wizard writes the sales reference into origin.
+        references = {po: {part.strip() for part in (po.origin or '').split(',') if part.strip()}
+                      for po in self}
+        names = set().union(*references.values())
+        matched = {}
+        if names:
+            for order in self.env['sale.order'].search([
+                ('company_id', 'in', self.company_id.ids), ('name', 'in', list(names))]):
+                key = (order.company_id.id, order.name)
+                matched[key] = order.id if key not in matched else False
+        for po in self:
+            ids = [matched.get((po.company_id.id, name)) for name in references[po]]
+            po.arga_source_orders = [fields.Command.set([i for i in ids if i])]
 
 # class SaleOrderLineInh(models.Model):
 #     _inherit = 'sale.order.line'
