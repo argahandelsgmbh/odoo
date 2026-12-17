@@ -7,7 +7,8 @@ class ProjectTaskInh(models.Model):
 
     delivery_date = fields.Date(string='Delivery Date', copy=False)
 
-    arga_route_order_id = fields.Many2one('sale.order', compute='_compute_arga_route_order')
+    arga_route_order_id = fields.Many2one('sale.order', compute='_compute_arga_route_order',
+                                         store=True, index=True, copy=False)
 
     @api.depends('sale_line_id.order_id', 'sale_line_id.product_id.default_code',
                  'sale_line_id.product_id.type', 'sale_line_id.product_id.service_tracking')
