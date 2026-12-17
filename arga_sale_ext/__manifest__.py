@@ -16,7 +16,7 @@
     # Check https://github.com/odoo/odoo/blob/14.0/odoo/addons/base/data/ir_module_category_data.xml
     # for the full list
     'category': 'sale',
-    'version': '19.7',
+    'version': '19.8',
     'license': 'OPL-1',
         'installable': True,
 
