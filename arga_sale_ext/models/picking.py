@@ -8,18 +8,16 @@ class StockPickingInh(models.Model):
 
     delivery_date = fields.Date(string='Delivery Date', copy=False)
 
-    def write(self, vals):
-        res = super(StockPickingInh, self.with_context(from_picking=True)).write(vals)
-        if vals.get('delivery_date'):
-            if 'from_picking' not in self.env.context:
-                project_task = self.env['project.task'].search([("sale_line_id.order_id", '=', self.sale_id.id)], limit=1)
-                if project_task:
-                    project_task.with_context(from_picking=True).update({
-                        'delivery_date': self.delivery_date,
-                        'date_deadline': self.delivery_date,
-                    })
+    arga_appointment = fields.Datetime(
+        string='Liefertermin Bestätigt', related='sale_id.commitment_date',
+        readonly=False, compute_sudo=False, copy=False)
 
-                self.sale_id.with_context(from_picking=True).update({
-                    'commitment_date': self.delivery_date
-                })
-        return res
+    def write(self, vals):
+        result = super().write(vals)
+        if 'delivery_date' in vals and not self.env.context.get('arga_sync'):
+            for record in self:
+                if record.picking_type_code == 'outgoing' and record.state not in ('done', 'cancel'):
+                    order = record.sale_id
+                    if order:
+                        order._arga_change_day(record.delivery_date)
+        return result
