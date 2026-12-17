@@ -138,22 +138,48 @@ class SaleOrderInh(models.Model):
     def write(self, vals):
         if 'stock_val' in vals and not vals['stock_val'] and any(self.mapped('stock_val')):
             raise ValidationError('Bitte wählen Sie eine Beschaffungsart aus.')
-        res = super(SaleOrderInh, self.with_context(from_sale=True)).write(vals)
-        if vals.get('commitment_date'):
-            if 'from_sale' not in self.env.context:
-                project_task = self.env['project.task'].search([("sale_line_id.order_id", '=', self.id)], limit=1)
-                if project_task:
-                    project_task.with_context(from_sale=True).update({
-                        'delivery_date': self.commitment_date,
-                        'date_deadline': self.commitment_date,
-                    })
+        result = super().write(vals)
+        if 'commitment_date' in vals:
+            self._arga_sync_appointment()
+        return result
 
-                for k in self.picking_ids:
-                    if k.state not in ['done', 'cancel']:
-                        k.with_context(from_sale=True).update({
-                            'delivery_date' : self.commitment_date
-                        })
-        return res
+    def _arga_sync_appointment(self):
+        Task = self.env['project.task']
+        for order in self:
+            stamp = order.commitment_date
+            day = stamp and fields.Datetime.context_timestamp(
+                order.with_context(tz='Europe/Berlin'), stamp).date()
+            tasks = Task.search([('sale_order_id', '=', order.id),
+                                 ('active', '=', True)]).filtered(lambda t: not t.is_closed)
+            for task in tasks:
+                values = {}
+                if task.delivery_date != day:
+                    values['delivery_date'] = day
+                if stamp and task.date_deadline != stamp:
+                    values['date_deadline'] = stamp
+                if values:
+                    task.with_context(arga_sync=True).write(values)
+            deliveries = order.picking_ids.filtered(
+                lambda p: p.picking_type_code == 'outgoing'
+                and p.state not in ('done', 'cancel') and p.delivery_date != day)
+            if deliveries:
+                deliveries.with_context(arga_sync=True).write({'delivery_date': day})
+
+    def _arga_change_day(self, day):
+        # Legacy Date fields lack time. Keep the agreed German wall time.
+        from datetime import datetime, time
+        import pytz
+        self.ensure_one()
+        if not day:
+            raise ValidationError('Bitte den bestätigten Termin im Datums- und Uhrzeitfeld aufheben.')
+        zone = pytz.timezone('Europe/Berlin')
+        old = self.commitment_date
+        clock = pytz.utc.localize(old).astimezone(zone).time() if old else time.min
+        try:
+            stamp = zone.localize(datetime.combine(day, clock), is_dst=None)
+        except pytz.InvalidTimeError as exc:
+            raise ValidationError('Bitte eine eindeutige Uhrzeit wählen.') from exc
+        self.write({'commitment_date': stamp.astimezone(pytz.utc).replace(tzinfo=None)})
 
 
 class StockPicking(models.Model):
