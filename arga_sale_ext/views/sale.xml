@@ -13,8 +13,10 @@
                            decoration-danger="stock_val == 'order'"
                            decoration-warning="stock_val == 'mixed'"/>
                     <field name="batch_payment_id" optional="show"/>
-                     <field name="sale_order_status" optional="show"/>
-                     <field name="arga_remaining_status" optional="show"/>
+                     <field name="arga_workflow_color" column_invisible="1"/>
+                     <field name="sale_order_status" optional="show" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" column_invisible="1"/>
+                     <field name="arga_remaining_status" optional="show" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                 </xpath>
             </field>
         </record>
@@ -30,8 +32,10 @@
                            decoration-success="stock_val == 'stock'"
                            decoration-danger="stock_val == 'order'"
                            decoration-warning="stock_val == 'mixed'"/>
-                     <field name="sale_order_status" optional="show"/>
-                     <field name="arga_remaining_status" optional="show"/>
+                     <field name="arga_workflow_color" column_invisible="1"/>
+                     <field name="sale_order_status" optional="show" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" column_invisible="1"/>
+                     <field name="arga_remaining_status" optional="show" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                      <field name="batch_payment_id" optional="show"/>
                 </xpath>
             </field>
@@ -46,8 +50,10 @@
                 <xpath expr="//field[@name='payment_term_id']" position="after">
                     <field name="commitment_date" readonly="0" context="{'from_sale': True}"/>
                      <field name="stock_val" required="state == 'sale' and stock_val != False"/>
-                     <field name="sale_order_status" optional="show"/>
-                     <field name="arga_remaining_status" invisible="not arga_remaining_status"/>
+                     <field name="arga_workflow_color" invisible="1"/>
+                     <field name="sale_order_status" optional="show" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" invisible="1"/>
+                     <field name="arga_remaining_status" invisible="not arga_remaining_status" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                      <field name="po_receipt_status"/>
                 </xpath>
             </field>
