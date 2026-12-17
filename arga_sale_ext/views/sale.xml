@@ -14,6 +14,7 @@
                            decoration-warning="stock_val == 'mixed'"/>
                     <field name="batch_payment_id" optional="show"/>
                      <field name="sale_order_status" optional="show"/>
+                     <field name="arga_remaining_status" optional="show"/>
                 </xpath>
             </field>
         </record>
@@ -30,6 +31,7 @@
                            decoration-danger="stock_val == 'order'"
                            decoration-warning="stock_val == 'mixed'"/>
                      <field name="sale_order_status" optional="show"/>
+                     <field name="arga_remaining_status" optional="show"/>
                      <field name="batch_payment_id" optional="show"/>
                 </xpath>
             </field>
@@ -45,6 +47,7 @@
                     <field name="commitment_date" readonly="0" context="{'from_sale': True}"/>
                      <field name="stock_val" required="state == 'sale' and stock_val != False"/>
                      <field name="sale_order_status" optional="show"/>
+                     <field name="arga_remaining_status" invisible="not arga_remaining_status"/>
                      <field name="po_receipt_status"/>
                 </xpath>
             </field>
