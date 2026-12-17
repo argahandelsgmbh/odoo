@@ -34,7 +34,7 @@ class SaleOrderInh(models.Model):
         ('available_stock', 'Available from Stock'),
         ('delivery_planned', 'Delivery Planned'),
         ('delivered', 'Delivered'),
-        ('part_delivered', 'Teillieferung'),
+        ('part_delivered', 'Teillieferung – Rest prüfen'),
         ('appointment', 'Termin bestätigt'),
         ('part_stock', 'Teillieferung – Rest auf Lager'),
         ('part_order', 'Teillieferung – Rest in Produktion'),
@@ -58,14 +58,14 @@ class SaleOrderInh(models.Model):
 
     @api.depends(
         'state', 'stock_val', 'commitment_date', 'company_id',
-        'order_line.product_id.type', 'order_line.is_downpayment',
+        'order_line.product_id.type', 'order_line.product_id.uom_id', 'order_line.is_downpayment',
         'order_line.product_uom_qty', 'order_line.product_uom_id',
         'order_line.qty_delivered', 'order_line.display_type',
         'order_line.move_ids.state', 'order_line.move_ids.product_uom_qty',
         'order_line.move_ids.product_uom', 'order_line.move_ids.location_dest_id.usage',
         'arga_purchase_ids.order_line.product_id', 'arga_purchase_ids.order_line.product_qty',
         'arga_purchase_ids.order_line.qty_received', 'arga_purchase_ids.order_line.product_uom_id',
-        'order_line.move_ids.quantity', 'order_line.move_ids.product_id',
+        'order_line.move_ids.quantity', 'order_line.move_ids.location_dest_id', 'order_line.move_ids.product_id',
         'picking_ids.state', 'arga_purchase_ids.state', 'arga_purchase_ids.receipt_status',
     )
     def _compute_sale_order_status(self):
@@ -91,6 +91,7 @@ class SaleOrderInh(models.Model):
         purchases = self.arga_purchase_ids.filtered(lambda po: po.state != 'cancel')
         confirmed = purchases.filtered(lambda po: po.state in ('purchase', 'done'))
         pending = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > l.qty_received)
+        # A reservation is evidence of availability, the salesperson's choice alone is not.
         if not missing:
             rest = 'stock'
         elif self._arga_pending_covers(missing, pending):
@@ -128,7 +129,7 @@ class SaleOrderInh(models.Model):
                 for l in missing if l.product_id == product)
             supply = sum(l.product_uom_id._compute_quantity(
                 l.product_qty - l.qty_received, unit, round=False)
-                for l in pending if l.product_id == product and not l.order_id.arga_source_orders[1:])
+                for l in pending if l.product_id == product and len(l.order_id.arga_source_orders) == 1)
             if unit.compare(supply, need) < 0:
                 return False
         return True
