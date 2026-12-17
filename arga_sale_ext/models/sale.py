@@ -149,8 +149,9 @@ class SaleOrderInh(models.Model):
             stamp = order.commitment_date
             day = stamp and fields.Datetime.context_timestamp(
                 order.with_context(tz='Europe/Berlin'), stamp).date()
-            tasks = Task.search([('sale_order_id', '=', order.id),
-                                 ('active', '=', True)]).filtered(lambda t: not t.is_closed)
+            tasks = Task.search([('sale_line_id.order_id', '=', order.id),
+                                 ('active', '=', True)]).filtered(
+                                     lambda t: not t.is_closed and t.arga_route_order_id == order)
             for task in tasks:
                 values = {}
                 if task.delivery_date != day:
