@@ -1,11 +1,24 @@
 # -*- coding: utf-8 -*-
 
 from odoo import models, fields, api
+from odoo.exceptions import ValidationError
 
 class SaleOrderInh(models.Model):
     _inherit = 'sale.order'
 
-    stock_val = fields.Selection([('stock', '100% Stock')], string='100% Stock')
+    stock_val = fields.Selection([
+        ('stock', 'Komplett ab Lager'),
+        ('order', 'Komplett auf Bestellung'),
+        ('mixed', 'Lager + Bestellung'),
+    ], string='Beschaffungsart', tracking=True, copy=False)
+
+    @api.model
+    def default_get(self, fields_list):
+        vals = super().default_get(fields_list)
+        if 'stock_val' in fields_list:
+            vals.pop('stock_val', None)
+        return vals
+
     commitment_date = fields.Datetime('Liefertermin Bestätigt', copy=False)
     batch_payment_id = fields.Many2one('account.batch.payment')
 
@@ -123,6 +136,8 @@ class SaleOrderInh(models.Model):
                 order.po_receipt_status = 'pending'
 
     def write(self, vals):
+        if 'stock_val' in vals and not vals['stock_val'] and any(self.mapped('stock_val')):
+            raise ValidationError('Bitte wählen Sie eine Beschaffungsart aus.')
         res = super(SaleOrderInh, self.with_context(from_sale=True)).write(vals)
         if vals.get('commitment_date'):
             if 'from_sale' not in self.env.context:
