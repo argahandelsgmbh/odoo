@@ -35,11 +35,23 @@ class SaleOrderInh(models.Model):
         ('delivery_planned', 'Delivery Planned'),
         ('delivered', 'Delivered'),
         ('part_delivered', 'Teillieferung'),
-        ('appointment_risk', 'Termin prüfen – Ware nicht bereit'),
+        ('appointment', 'Termin bestätigt'),
+        ('part_stock', 'Teillieferung – Rest auf Lager'),
+        ('part_order', 'Teillieferung – Rest in Produktion'),
+        ('part_mixed', 'Teillieferung – Rest gemischt'),
         ('check_stock', 'Bestand prüfen'),
         ('check_dispatch', 'Lieferung prüfen'),
         ('rfq', 'Anfrage offen'),
     ], string='Workflow Status', compute='_compute_sale_order_status', store=True)
+
+    arga_remaining_status = fields.Selection([
+        ('stock', 'Auf Lager'), ('order', 'In Produktion'),
+        ('mixed', 'Lager + Bestellung'), ('check', 'Verfügbarkeit prüfen'),
+        ('part_stock', 'Teillieferung – Rest auf Lager'),
+        ('part_order', 'Teillieferung – Rest in Produktion'),
+        ('part_mixed', 'Teillieferung – Rest gemischt'),
+        ('part_check', 'Teillieferung – Rest prüfen'),
+    ], string='Reststatus', compute='_compute_sale_order_status', store=True)
 
     def action_recompute_sale_order_status(self):
         self._compute_sale_order_status()
@@ -51,10 +63,14 @@ class SaleOrderInh(models.Model):
         'order_line.qty_delivered', 'order_line.display_type',
         'order_line.move_ids.state', 'order_line.move_ids.product_uom_qty',
         'order_line.move_ids.product_uom', 'order_line.move_ids.location_dest_id.usage',
+        'arga_purchase_ids.order_line.product_id', 'arga_purchase_ids.order_line.product_qty',
+        'arga_purchase_ids.order_line.qty_received', 'arga_purchase_ids.order_line.product_uom_id',
+        'order_line.move_ids.quantity', 'order_line.move_ids.product_id',
         'picking_ids.state', 'arga_purchase_ids.state', 'arga_purchase_ids.receipt_status',
     )
     def _compute_sale_order_status(self):
         for order in self:
+            order.arga_remaining_status = False
             order.sale_order_status = order._arga_dispatch_status()
 
     def _arga_dispatch_status(self):
@@ -65,31 +81,57 @@ class SaleOrderInh(models.Model):
             not line.display_type and not line.is_downpayment
             and line.product_id.type == 'consu' and line.product_uom_qty > 0))
         if not goods:
-            return False
+            return 'appointment' if self.commitment_date else False
         outstanding = goods.filtered(lambda line: line.product_uom_id.compare(
             line.qty_delivered, line.product_uom_qty) < 0)
         if not outstanding:
             return 'delivered'
-        if any(line.product_uom_id.compare(line.qty_delivered, 0) > 0 for line in goods):
-            return 'part_delivered'
-        ready = all(self._arga_line_reserved(line) for line in outstanding)
+        partial = any(line.product_uom_id.compare(line.qty_delivered, 0) > 0 for line in goods)
+        missing = outstanding.filtered(lambda line: not self._arga_line_reserved(line))
+        purchases = self.arga_purchase_ids.filtered(lambda po: po.state != 'cancel')
+        confirmed = purchases.filtered(lambda po: po.state in ('purchase', 'done'))
+        pending = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > l.qty_received)
+        if not missing:
+            rest = 'stock'
+        elif self._arga_pending_covers(missing, pending):
+            rest = 'mixed' if len(missing) < len(outstanding) else 'order'
+        else:
+            rest = 'check'
+        if partial:
+            self.arga_remaining_status = 'part_' + rest
+        elif self.commitment_date:
+            self.arga_remaining_status = rest
         if self.commitment_date:
-            return 'delivery_planned' if ready else 'appointment_risk'
-        if ready:
+            return 'appointment'
+        if partial:
+            return 'part_' + rest if rest != 'check' else 'part_delivered'
+        if not missing:
             return 'available_stock' if self.stock_val == 'stock' else 'ready_warehouse'
         if self.stock_val == 'stock':
             return 'check_stock'
-        purchases = self.arga_purchase_ids.filtered(lambda po: po.state != 'cancel')
         if not purchases:
             return 'waiting_purchase'
-        confirmed = purchases.filtered(lambda po: po.state in ('purchase', 'done'))
         if not confirmed:
             return 'rfq'
         if all(po.receipt_status == 'full' for po in purchases):
             return 'check_dispatch'
         if any(po.receipt_status in ('full', 'partial') for po in confirmed):
             return 'partial_received'
-        return 'production'
+        return 'production' if rest in ('order', 'mixed') else 'check_dispatch'
+
+    @api.model
+    def _arga_pending_covers(self, missing, pending):
+        for product in missing.product_id:
+            unit = product.uom_id
+            need = sum(l.product_uom_id._compute_quantity(
+                l.product_uom_qty - l.qty_delivered, unit, round=False)
+                for l in missing if l.product_id == product)
+            supply = sum(l.product_uom_id._compute_quantity(
+                l.product_qty - l.qty_received, unit, round=False)
+                for l in pending if l.product_id == product and not l.order_id.arga_source_orders[1:])
+            if unit.compare(supply, need) < 0:
+                return False
+        return True
 
     @api.model
     def _arga_line_reserved(self, line):
@@ -99,7 +141,7 @@ class SaleOrderInh(models.Model):
         if not moves or any(m.state != 'assigned' or m.product_id != line.product_id for m in moves):
             return False
         reserved = sum(m.product_uom._compute_quantity(
-            m.product_uom_qty, line.product_uom_id, round=False) for m in moves)
+            min(m.quantity, m.product_uom_qty), line.product_uom_id, round=False) for m in moves)
         return line.product_uom_id.compare(reserved, line.product_uom_qty - line.qty_delivered) >= 0
 
     po_receipt_status = fields.Selection([
