@@ -135,9 +135,29 @@ class SaleOrderInh(models.Model):
             else:
                 order.po_receipt_status = 'pending'
 
+    def _arga_check_procurement(self):
+        for order in self:
+            if not order.stock_val and not order._arga_web_checkout():
+                raise ValidationError(
+                    'Bitte wählen Sie vor der Auftragsbestätigung eine Beschaffungsart aus: '
+                    'Komplett ab Lager, Komplett auf Bestellung oder Lager + Bestellung.'
+                )
+
+    def _arga_web_checkout(self):
+        self.ensure_one()
+        return bool('website_id' in self._fields and self.website_id
+                    and (self.env.su or not self.env.user._is_internal()))
+
+    def action_confirm(self):
+        self.filtered(lambda order: order.state in ('draft', 'sent'))._arga_check_procurement()
+        return super().action_confirm()
+
     def write(self, vals):
-        if 'stock_val' in vals and not vals['stock_val'] and any(self.mapped('stock_val')):
-            raise ValidationError('Bitte wählen Sie eine Beschaffungsart aus.')
+        if vals.get('state') == 'sale' and not vals.get('stock_val'):
+            self.filtered(lambda order: order.state != 'sale')._arga_check_procurement()
+        if 'stock_val' in vals and not vals['stock_val']:
+            if any(vals.get('state', order.state) == 'sale' and order.stock_val for order in self):
+                raise ValidationError('Bitte wählen Sie eine Beschaffungsart aus.')
         result = super().write(vals)
         if 'commitment_date' in vals:
             self._arga_sync_appointment()
