@@ -30,13 +30,15 @@ class SaleOrderInh(models.Model):
         ('waiting_purchase', 'Waiting for Purchase'),
         ('production', 'In Production'),
         ('partial_received', 'Partially Received'),
-        ('ready_warehouse', 'Ready in Warehouse'),
-        ('available_stock', 'Available from Stock'),
+        ('ready_warehouse', 'LB – Komplett bereit'),
+        ('tlb', 'TLB – Teillieferbereit'),
+        ('part_tlb', 'TLB – Rest teilweise bereit'),
+        ('available_stock', 'LB – Komplett ab Lager'),
         ('delivery_planned', 'Delivery Planned'),
         ('delivered', 'Delivered'),
         ('part_delivered', 'Teillieferung – Rest prüfen'),
         ('appointment', 'Termin bestätigt'),
-        ('part_stock', 'Teillieferung – Rest auf Lager'),
+        ('part_stock', 'LB – Restlieferung'),
         ('part_order', 'Teillieferung – Rest in Produktion'),
         ('part_mixed', 'Teillieferung – Rest gemischt'),
         ('check_stock', 'Bestand prüfen'),
@@ -45,6 +47,7 @@ class SaleOrderInh(models.Model):
     ], string='Workflow Status', compute='_compute_sale_order_status', store=True)
 
     arga_remaining_status = fields.Selection([
+        ('tlb', 'Teilweise bereit'), ('part_tlb', 'Rest teilweise bereit'),
         ('stock', 'Auf Lager'), ('order', 'In Produktion'),
         ('mixed', 'Lager + Bestellung'), ('check', 'Verfügbarkeit prüfen'),
         ('part_stock', 'Teillieferung – Rest auf Lager'),
@@ -52,6 +55,22 @@ class SaleOrderInh(models.Model):
         ('part_mixed', 'Teillieferung – Rest gemischt'),
         ('part_check', 'Teillieferung – Rest prüfen'),
     ], string='Reststatus', compute='_compute_sale_order_status', store=True)
+
+    arga_workflow_color = fields.Integer(compute='_compute_arga_colors')
+    arga_rest_color = fields.Integer(compute='_compute_arga_colors')
+
+    @api.depends('sale_order_status', 'arga_remaining_status')
+    def _compute_arga_colors(self):
+        palette = {
+            'available_stock': 10, 'ready_warehouse': 10, 'part_stock': 10, 'stock': 10,
+            'tlb': 3, 'part_tlb': 3, 'appointment': 4, 'production': 2, 'order': 2,
+            'partial_received': 2, 'part_order': 2, 'mixed': 2, 'part_mixed': 2,
+            'check_stock': 1, 'check_dispatch': 1, 'part_delivered': 1,
+            'check': 1, 'part_check': 1, 'delivered': 0,
+        }
+        for order in self:
+            order.arga_workflow_color = palette.get(order.sale_order_status, 0)
+            order.arga_rest_color = palette.get(order.arga_remaining_status, 0)
 
     def action_recompute_sale_order_status(self):
         self._compute_sale_order_status()
@@ -87,25 +106,29 @@ class SaleOrderInh(models.Model):
         if not outstanding:
             return 'delivered'
         partial = any(line.product_uom_id.compare(line.qty_delivered, 0) > 0 for line in goods)
-        missing = outstanding.filtered(lambda line: not self._arga_line_reserved(line))
+        reserved = {line: self._arga_reserved_qty(line) for line in outstanding}
+        missing = outstanding.filtered(lambda line: line.product_uom_id.compare(
+            reserved[line], line.product_uom_qty - line.qty_delivered) < 0)
+        has_ready = any(line.product_uom_id.compare(qty, 0) > 0 for line, qty in reserved.items())
         purchases = self.arga_purchase_ids.filtered(lambda po: po.state != 'cancel')
         confirmed = purchases.filtered(lambda po: po.state in ('purchase', 'done'))
         pending = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > l.qty_received)
         # A reservation is evidence of availability, the salesperson's choice alone is not.
         if not missing:
             rest = 'stock'
+        elif has_ready:
+            rest = 'tlb'
         elif self._arga_pending_covers(missing, pending):
-            rest = 'mixed' if len(missing) < len(outstanding) else 'order'
+            rest = 'order'
         else:
             rest = 'check'
-        if partial:
-            self.arga_remaining_status = 'part_' + rest
-        elif self.commitment_date:
-            self.arga_remaining_status = rest
         if self.commitment_date:
+            self.arga_remaining_status = ('part_' if partial else '') + rest
             return 'appointment'
         if partial:
             return 'part_' + rest if rest != 'check' else 'part_delivered'
+        if rest == 'tlb':
+            return 'tlb'
         if not missing:
             return 'available_stock' if self.stock_val == 'stock' else 'ready_warehouse'
         if self.stock_val == 'stock':
@@ -135,15 +158,12 @@ class SaleOrderInh(models.Model):
         return True
 
     @api.model
-    def _arga_line_reserved(self, line):
-        moves = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')
+    def _arga_reserved_qty(self, line):
+        moves = line.move_ids.filtered(lambda m: m.state in ('assigned', 'partially_available') and m.product_id == line.product_id
                                        and m.location_dest_id.usage == 'customer'
                                        and m.product_uom_qty > 0)
-        if not moves or any(m.state != 'assigned' or m.product_id != line.product_id for m in moves):
-            return False
-        reserved = sum(m.product_uom._compute_quantity(
+        return sum(m.product_uom._compute_quantity(
             min(m.quantity, m.product_uom_qty), line.product_uom_id, round=False) for m in moves)
-        return line.product_uom_id.compare(reserved, line.product_uom_qty - line.qty_delivered) >= 0
 
     po_receipt_status = fields.Selection([
         ('pending', 'Not Received'),
