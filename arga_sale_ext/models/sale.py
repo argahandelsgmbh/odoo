@@ -136,6 +136,8 @@ class SaleOrderInh(models.Model):
                 order.po_receipt_status = 'pending'
 
     def _arga_check_procurement(self):
+        if self.env.su and self.env.context.get('install_demo'):
+            return
         for order in self:
             if not order.stock_val and not order._arga_web_checkout():
                 raise ValidationError(
