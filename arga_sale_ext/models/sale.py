@@ -1,11 +1,24 @@
 # -*- coding: utf-8 -*-
 
 from odoo import models, fields, api
+from odoo.exceptions import ValidationError
 
 class SaleOrderInh(models.Model):
     _inherit = 'sale.order'
 
-    stock_val = fields.Selection([('stock', '100% Stock')], string='100% Stock')
+    stock_val = fields.Selection([
+        ('stock', 'Komplett ab Lager'),
+        ('order', 'Komplett auf Bestellung'),
+        ('mixed', 'Lager + Bestellung'),
+    ], string='Beschaffungsart', tracking=True, copy=False)
+
+    @api.model
+    def default_get(self, fields_list):
+        vals = super().default_get(fields_list)
+        if 'stock_val' in fields_list:
+            vals.pop('stock_val', None)
+        return vals
+
     commitment_date = fields.Datetime('Liefertermin Bestätigt', copy=False)
     batch_payment_id = fields.Many2one('account.batch.payment')
 
@@ -123,22 +136,51 @@ class SaleOrderInh(models.Model):
                 order.po_receipt_status = 'pending'
 
     def write(self, vals):
-        res = super(SaleOrderInh, self.with_context(from_sale=True)).write(vals)
-        if vals.get('commitment_date'):
-            if 'from_sale' not in self.env.context:
-                project_task = self.env['project.task'].search([("sale_line_id.order_id", '=', self.id)], limit=1)
-                if project_task:
-                    project_task.with_context(from_sale=True).update({
-                        'delivery_date': self.commitment_date,
-                        'date_deadline': self.commitment_date,
-                    })
+        if 'stock_val' in vals and not vals['stock_val'] and any(self.mapped('stock_val')):
+            raise ValidationError('Bitte wählen Sie eine Beschaffungsart aus.')
+        result = super().write(vals)
+        if 'commitment_date' in vals:
+            self._arga_sync_appointment()
+        return result
 
-                for k in self.picking_ids:
-                    if k.state not in ['done', 'cancel']:
-                        k.with_context(from_sale=True).update({
-                            'delivery_date' : self.commitment_date
-                        })
-        return res
+    def _arga_sync_appointment(self):
+        Task = self.env['project.task']
+        for order in self:
+            stamp = order.commitment_date
+            day = stamp and fields.Datetime.context_timestamp(
+                order.with_context(tz='Europe/Berlin'), stamp).date()
+            tasks = Task.search([('sale_line_id.order_id', '=', order.id),
+                                 ('active', '=', True)]).filtered(
+                                     lambda t: not t.is_closed and t.arga_route_order_id == order)
+            for task in tasks:
+                values = {}
+                if task.delivery_date != day:
+                    values['delivery_date'] = day
+                if stamp and task.date_deadline != stamp:
+                    values['date_deadline'] = stamp
+                if values:
+                    task.with_context(arga_sync=True).write(values)
+            deliveries = order.picking_ids.filtered(
+                lambda p: p.picking_type_code == 'outgoing'
+                and p.state not in ('done', 'cancel') and p.delivery_date != day)
+            if deliveries:
+                deliveries.with_context(arga_sync=True).write({'delivery_date': day})
+
+    def _arga_change_day(self, day):
+        # Legacy Date fields lack time. Keep the agreed German wall time.
+        from datetime import datetime, time
+        import pytz
+        self.ensure_one()
+        if not day:
+            raise ValidationError('Bitte den bestätigten Termin im Datums- und Uhrzeitfeld aufheben.')
+        zone = pytz.timezone('Europe/Berlin')
+        old = self.commitment_date
+        clock = pytz.utc.localize(old).astimezone(zone).time() if old else time.min
+        try:
+            stamp = zone.localize(datetime.combine(day, clock), is_dst=None)
+        except pytz.InvalidTimeError as exc:
+            raise ValidationError('Bitte eine eindeutige Uhrzeit wählen.') from exc
+        self.write({'commitment_date': stamp.astimezone(pytz.utc).replace(tzinfo=None)})
 
 
 class StockPicking(models.Model):
