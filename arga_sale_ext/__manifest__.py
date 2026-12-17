@@ -16,12 +16,12 @@
     # Check https://github.com/odoo/odoo/blob/14.0/odoo/addons/base/data/ir_module_category_data.xml
     # for the full list
     'category': 'sale',
-    'version': '19.8',
+    'version': '19.9',
     'license': 'OPL-1',
         'installable': True,
 
     # any module necessary for this one to work correctly
-    'depends': ['base', 'sale', 'stock', 'account', 'purchase', 'project', 'sale_stock', 'sale_project'],
+    'depends': ['base', 'sale', 'stock', 'account', 'purchase', 'purchase_stock', 'project', 'sale_stock', 'sale_project'],
 
     # always loaded
     'data': [
