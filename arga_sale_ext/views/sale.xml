@@ -43,7 +43,7 @@
 
                 <xpath expr="//field[@name='payment_term_id']" position="after">
                     <field name="commitment_date" readonly="0" context="{'from_sale': True}"/>
-                     <field name="stock_val" required="not id or stock_val != False"/>
+                     <field name="stock_val" required="state == 'sale' and stock_val != False"/>
                      <field name="sale_order_status" optional="show"/>
                      <field name="po_receipt_status"/>
                 </xpath>
