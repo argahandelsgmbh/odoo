@@ -4,9 +4,7 @@ from odoo import SUPERUSER_ID, api
 def migrate(cr, version):
     env = api.Environment(cr, SUPERUSER_ID, {})
     orders = env['sale.order'].search([
-        ('sale_order_status', '=', 'ready_warehouse'),
-        ('stock_val', '!=', 'stock'),
-        ('arga_purchase_ids.state', 'in', ['purchase', 'done']),
+        ('sale_order_status', 'in', ['ready_warehouse', 'waiting_purchase', 'production', 'check_stock']),
     ])
     for start in range(0, len(orders), 500):
         batch = orders[start:start + 500]
