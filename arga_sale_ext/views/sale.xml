@@ -13,7 +13,10 @@
                            decoration-danger="stock_val == 'order'"
                            decoration-warning="stock_val == 'mixed'"/>
                     <field name="batch_payment_id" optional="show"/>
-                     <field name="sale_order_status" optional="show"/>
+                     <field name="arga_workflow_color" column_invisible="1"/>
+                     <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" column_invisible="1"/>
+                     <field name="arga_remaining_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                 </xpath>
             </field>
         </record>
@@ -29,7 +32,10 @@
                            decoration-success="stock_val == 'stock'"
                            decoration-danger="stock_val == 'order'"
                            decoration-warning="stock_val == 'mixed'"/>
-                     <field name="sale_order_status" optional="show"/>
+                     <field name="arga_workflow_color" column_invisible="1"/>
+                     <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" column_invisible="1"/>
+                     <field name="arga_remaining_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                      <field name="batch_payment_id" optional="show"/>
                 </xpath>
             </field>
@@ -41,11 +47,45 @@
             <field name="inherit_id" ref="sale.view_order_form"/>
             <field name="arch" type="xml">
 
+                <xpath expr="//field[@name='tag_ids']" position="attributes">
+                    <attribute name="invisible">not tag_ids</attribute>
+                    <attribute name="readonly">1</attribute>
+                    <attribute name="string">Bisherige Tags</attribute>
+                </xpath>
                 <xpath expr="//field[@name='payment_term_id']" position="after">
                     <field name="commitment_date" readonly="0" context="{'from_sale': True}"/>
                      <field name="stock_val" required="state == 'sale' and stock_val != False"/>
-                     <field name="sale_order_status" optional="show"/>
+                     <label for="arga_cargo" string="Versandart"/>
+                     <div class="d-flex align-items-center flex-wrap gap-2">
+                         <field name="arga_cargo" nolabel="1" class="mb-0"/>
+                         <label for="arga_cargo" class="me-2 mb-0"/>
+                         <field name="arga_pickup" nolabel="1" class="mb-0"/>
+                         <label for="arga_pickup" class="mb-0"/>
+                     </div>
+                     <field name="arga_workflow_color" invisible="1"/>
+                     <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
+                     <field name="arga_rest_color" invisible="1"/>
+                     <field name="arga_remaining_status" invisible="not arga_remaining_status" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
                      <field name="po_receipt_status"/>
+                </xpath>
+            </field>
+        </record>
+        <record id="arga_dispatch_search" model="ir.ui.view">
+            <field name="name">sale.order.dispatch.search</field>
+            <field name="model">sale.order</field>
+            <field name="inherit_id" ref="sale.sale_order_view_search_inherit_sale"/>
+            <field name="arch" type="xml">
+                <xpath expr="//search" position="inside">
+                    <separator/>
+                    <filter name="arga_lb" string="3-LB (Lieferbereit)" domain="['|', ('sale_order_status','=','ready_warehouse'), '&amp;', ('sale_order_status','=','part_delivered'), ('arga_remaining_status','=','stock')]"/>
+                    <filter name="arga_tlb" string="4-TLB (Teillieferbereit)" domain="['|', ('sale_order_status','=','tlb'), '&amp;', ('sale_order_status','=','part_delivered'), ('arga_remaining_status','=','tlb')]"/>
+                    <filter name="arga_booked" string="5 + 6 (Alle Termine)" domain="[('sale_order_status','in',['appointment','check_stock'])]"/>
+                    <filter name="arga_alert" string="6-BP (Bestand prüfen)" domain="[('sale_order_status','=','check_stock')]"/>
+                    <filter name="arga_partial" string="7-TGL (Teilweise geliefert)" domain="[('sale_order_status','=','part_delivered')]"/>
+                    <filter name="arga_sa" string="Selbstabholer" domain="[('arga_pickup','=',True),('sale_order_status','!=','delivered')]"/>
+                    <filter name="arga_kargo" string="Kargo" domain="[('arga_cargo','=',True),('sale_order_status','!=','delivered')]"/>
+                    <separator/>
+                    <filter name="arga_group_status" string="Workflow Status" context="{'group_by':'sale_order_status'}"/>
                 </xpath>
             </field>
         </record>
