@@ -79,8 +79,10 @@
                     <separator/>
                     <filter name="arga_lb" string="3-LB (Lieferbereit)" domain="['|', ('sale_order_status','=','ready_warehouse'), '&amp;', ('sale_order_status','=','part_delivered'), ('arga_remaining_status','=','stock')]"/>
                     <filter name="arga_tlb" string="4-TLB (Teillieferbereit)" domain="['|', ('sale_order_status','=','tlb'), '&amp;', ('sale_order_status','=','part_delivered'), ('arga_remaining_status','=','tlb')]"/>
-                    <filter name="arga_booked" string="5 + 6 (Alle Termine)" domain="[('sale_order_status','in',['appointment','check_stock'])]"/>
+                    <filter name="arga_booked" string="5 + 6 (Alle Termine)" domain="[('commitment_date','!=',False),('sale_order_status','in',['appointment','check_stock'])]"/>
                     <filter name="arga_alert" string="6-BP (Bestand prüfen)" domain="[('sale_order_status','=','check_stock')]"/>
+                    <filter name="arga_stock_gap" string="Bestandsfehler" domain="[('arga_stock_gap','=',True)]"/>
+                    <filter name="arga_at_risk" string="Termin gefährdet" domain="[('arga_at_risk','=',True)]"/>
                     <filter name="arga_partial" string="7-TGL (Teilweise geliefert)" domain="[('sale_order_status','=','part_delivered')]"/>
                     <filter name="arga_sa" string="Selbstabholer" domain="[('arga_pickup','=',True),('sale_order_status','!=','delivered')]"/>
                     <filter name="arga_kargo" string="Kargo" domain="[('arga_cargo','=',True),('sale_order_status','!=','delivered')]"/>
