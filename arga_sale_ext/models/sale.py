@@ -64,6 +64,9 @@ class SaleOrderInh(models.Model):
         ('partial', 'Teilweise bereit'), ('none_ready', 'Keine Reservierung'),
     ], string='Reststatus', compute='_compute_sale_order_status', store=True)
 
+    arga_stock_gap = fields.Boolean('Bestandsfehler', compute='_compute_sale_order_status', store=True)
+    arga_at_risk = fields.Boolean('Termin gefährdet', compute='_compute_sale_order_status', store=True)
+
     arga_workflow_color = fields.Integer(compute='_compute_arga_colors')
     arga_rest_color = fields.Integer(compute='_compute_arga_colors')
 
@@ -96,6 +99,8 @@ class SaleOrderInh(models.Model):
     )
     def _compute_sale_order_status(self):
         for order in self:
+            order.arga_stock_gap = False
+            order.arga_at_risk = False
             order.arga_remaining_status = False
             order.sale_order_status = order._arga_dispatch_status()
 
@@ -119,6 +124,8 @@ class SaleOrderInh(models.Model):
         missing = outstanding.filtered(lambda line: line.product_uom_id.compare(
             reserved[line], line.product_uom_qty - line.qty_delivered) < 0)
         has_ready = any(line.product_uom_id.compare(qty, 0) > 0 for line, qty in reserved.items())
+        self.arga_stock_gap = self.stock_val == 'stock' and not has_ready
+        self.arga_at_risk = bool(self.commitment_date and missing)
         if self.commitment_date:
             if not has_ready:
                 self.arga_remaining_status = 'none_ready'
@@ -139,9 +146,12 @@ class SaleOrderInh(models.Model):
         if partial:
             self.arga_remaining_status = 'order' if covered else 'check'
             return 'part_delivered'
+        if self.arga_stock_gap:
+            self.arga_remaining_status = 'reserve'
+            return 'check_stock'
         if covered:
             return 'production'
-        if self.stock_val == 'stock' or any(po.receipt_status in ('partial', 'full') for po in confirmed):
+        if any(po.receipt_status in ('partial', 'full') for po in confirmed):
             self.arga_remaining_status = 'reserve'
         return 'waiting_purchase'
 
