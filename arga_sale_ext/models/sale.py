@@ -57,7 +57,7 @@ class SaleOrderInh(models.Model):
 
     arga_remaining_status = fields.Selection([
         ('check', 'Prüfen'), ('reserve', 'Prüfen – Bestand'),
-        ('partial', 'Prüfen – Menge'), ('invoice', 'Abzurechnen'),
+        ('partial', 'Prüfen – Menge'),
         ('cargo', 'Kargo'), ('pickup', 'Selbstabholung'),
         ('late', 'Prüfen – Termin abgelaufen'),
     ], string='Notiz', compute='_compute_sale_order_status', store=True)
@@ -127,8 +127,6 @@ class SaleOrderInh(models.Model):
                 l.qty_invoiced_posted, min(l.qty_delivered, l.product_uom_qty)) < 0
                 for l in self.order_line if not l.display_type and not l.is_downpayment
                 and l.qty_delivered > 0 and l.product_uom_qty > 0 and l.price_unit > 0 and l.discount < 100)
-            if self.arga_invoice_due:
-                self.arga_remaining_status = 'invoice'
             return 'delivered'
         route = 'cargo' if self.arga_cargo else 'pickup' if self.arga_pickup else False
         day = fields.Datetime.context_timestamp(
