@@ -70,6 +70,18 @@
                 </xpath>
             </field>
         </record>
+        <record id="arga_sale_bestellstatus_form" model="ir.ui.view">
+            <field name="name">sale.order.bestellstatus.form</field>
+            <field name="model">sale.order</field>
+            <field name="inherit_id" ref="sale.view_order_form"/>
+            <field name="priority">999</field>
+            <field name="arch" type="xml">
+                <xpath expr="//field[@name='stock_val']" position="after">
+                    <field name="arga_bestellstatus" readonly="1" widget="html"
+                           invisible="not arga_bestellstatus"/>
+                </xpath>
+            </field>
+        </record>
         <record id="arga_dispatch_search" model="ir.ui.view">
             <field name="name">sale.order.dispatch.search</field>
             <field name="model">sale.order</field>
