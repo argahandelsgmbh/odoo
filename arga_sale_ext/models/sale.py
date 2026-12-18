@@ -46,46 +46,56 @@ class SaleOrderInh(models.Model):
                 raise ValidationError('Bitte nur Kargo oder Selbstabholer auswählen.')
 
     sale_order_status = fields.Selection([
-        ('waiting_purchase', '1-WB (Wartet auf Bestellung)'),
-        ('production', '2-IP (In Produktion)'),
-        ('ready_warehouse', '3-LB (Lieferbereit)'),
-        ('tlb', '4-TLB (Teillieferbereit)'),
-        ('appointment', '5-T (Terminiert)'),
-        ('check_stock', '6-BP (Bestand prüfen)'),
-        ('part_delivered', '7-TGL (Teilweise geliefert)'),
-        ('external', '8-SA/K (Selbstabholer / Kargo)'),
-        ('delivered', '9-GG (Geliefert)'),
+        ('waiting_purchase', '1-WB'),
+        ('production', '2-Bestellt'),
+        ('ready_warehouse', '3-LB'),
+        ('appointment', '4-Terminiert'),
+        ('external', '5-Selbstabholung / Versand'),
+        ('check_stock', '6-PRÜFEN'),
+        ('delivered', '7-GG'),
     ], string='Workflow Status', compute='_compute_sale_order_status', store=True, index=True)
 
     arga_remaining_status = fields.Selection([
-        ('stock', '3-LB (Rest lieferbereit)'), ('tlb', '4-TLB (Rest teilweise bereit)'),
-        ('order', '2-IP (Rest in Produktion)'), ('check', 'Verfügbarkeit prüfen'),
-        ('reserve', 'Reservierung prüfen'), ('cargo', 'Kargo'), ('pickup', 'Selbstabholer'),
-        ('partial', 'Teilweise bereit'), ('none_ready', 'Keine Reservierung'),
-    ], string='Reststatus', compute='_compute_sale_order_status', store=True)
-
+        ('check', 'Prüfen'), ('reserve', 'Prüfen – Bestand'),
+        ('partial', 'Prüfen – Menge'), ('invoice', 'Abzurechnen'),
+        ('cargo', 'Kargo'), ('pickup', 'Selbstabholung'),
+        ('late', 'Prüfen – Termin abgelaufen'),
+    ], string='Notiz', compute='_compute_sale_order_status', store=True)
     arga_stock_gap = fields.Boolean('Bestandsfehler', compute='_compute_sale_order_status', store=True)
     arga_at_risk = fields.Boolean('Termin gefährdet', compute='_compute_sale_order_status', store=True)
-
+    arga_invoice_due = fields.Boolean('Abzurechnen', compute='_compute_sale_order_status', store=True)
     arga_workflow_color = fields.Integer(compute='_compute_arga_colors')
     arga_rest_color = fields.Integer(compute='_compute_arga_colors')
 
     @api.depends('sale_order_status', 'arga_remaining_status')
     def _compute_arga_colors(self):
-        palette = {
-            'waiting_purchase': 0, 'production': 2, 'ready_warehouse': 11, 'tlb': 5,
-            'appointment': 4, 'check_stock': 1, 'part_delivered': 3, 'external': 7,
-            'delivered': 10, 'stock': 11, 'order': 2, 'check': 1, 'reserve': 1,
-            'pickup': 7, 'cargo': 7, 'partial': 5, 'none_ready': 1,
-        }
+        palette = {'waiting_purchase': 0, 'production': 2, 'ready_warehouse': 11,
+                   'appointment': 4, 'external': 7, 'check_stock': 1, 'delivered': 10}
         for order in self:
             order.arga_workflow_color = palette.get(order.sale_order_status, 0)
-            order.arga_rest_color = palette.get(order.arga_remaining_status, 0)
+            order.arga_rest_color = 7 if order.arga_remaining_status in ('pickup', 'cargo') else 1
+
+    @api.model
+    def _arga_today(self):
+        return fields.Date.context_today(self.with_context(tz='Europe/Berlin'))
+
+    @api.model
+    def _cron_arga_expire_dates(self):
+        import pytz
+        from datetime import datetime, time
+        midnight = pytz.timezone('Europe/Berlin').localize(datetime.combine(self._arga_today(), time.min))
+        cutoff = midnight.astimezone(pytz.utc).replace(tzinfo=None)
+        expired = self.search([('sale_order_status', '=', 'appointment'),
+                               ('commitment_date', '<', cutoff)], limit=500)
+        expired._compute_sale_order_status()
+        if self.env.context.get('cron_id'):
+            self.env['ir.cron']._commit_progress(len(expired), remaining=int(len(expired) == 500))
 
     def action_recompute_sale_order_status(self):
         self._compute_sale_order_status()
 
     @api.depends(
+        'delivery_status', 'order_line.qty_invoiced_posted', 'order_line.price_unit', 'order_line.discount',
         'state', 'stock_val', 'commitment_date', 'company_id', 'arga_cargo', 'arga_pickup',
         'order_line.product_id.type', 'order_line.product_id.uom_id', 'order_line.is_downpayment',
         'order_line.product_uom_qty', 'order_line.product_uom_id',
@@ -99,6 +109,7 @@ class SaleOrderInh(models.Model):
     )
     def _compute_sale_order_status(self):
         for order in self:
+            order.arga_invoice_due = False
             order.arga_stock_gap = False
             order.arga_at_risk = False
             order.arga_remaining_status = False
@@ -108,66 +119,71 @@ class SaleOrderInh(models.Model):
         self.ensure_one()
         if self.state not in ('sale', 'done'):
             return False
-        goods = self.order_line.filtered(lambda line: (
-            not line.display_type and not line.is_downpayment
-            and line.product_id.type == 'consu' and line.product_uom_qty > 0))
-        route = 'cargo' if self.arga_cargo else 'pickup' if self.arga_pickup else False
-        if not goods:
-            self.arga_remaining_status = route
-            return 'external' if route else 'appointment' if self.commitment_date else False
-        outstanding = goods.filtered(lambda line: line.product_uom_id.compare(
-            line.qty_delivered, line.product_uom_qty) < 0)
-        if not outstanding:
+        goods = self.order_line.filtered(lambda l: not l.display_type and not l.is_downpayment
+                                         and l.product_id.type == 'consu' and l.product_uom_qty > 0)
+        outstanding = goods.filtered(lambda l: l.product_uom_id.compare(l.qty_delivered, l.product_uom_qty) < 0)
+        if goods and not outstanding:
+            self.arga_invoice_due = any(l.product_uom_id.compare(
+                l.qty_invoiced_posted, min(l.qty_delivered, l.product_uom_qty)) < 0
+                for l in self.order_line if not l.display_type and not l.is_downpayment
+                and l.qty_delivered > 0 and l.product_uom_qty > 0 and l.price_unit > 0 and l.discount < 100)
+            if self.arga_invoice_due:
+                self.arga_remaining_status = 'invoice'
             return 'delivered'
-        partial = any(line.product_uom_id.compare(line.qty_delivered, 0) > 0 for line in goods)
-        reserved = {line: self._arga_reserved_qty(line) for line in outstanding}
-        missing = outstanding.filtered(lambda line: line.product_uom_id.compare(
-            reserved[line], line.product_uom_qty - line.qty_delivered) < 0)
-        has_ready = any(line.product_uom_id.compare(qty, 0) > 0 for line, qty in reserved.items())
-        self.arga_stock_gap = self.stock_val == 'stock' and not has_ready
-        self.arga_at_risk = bool(self.commitment_date and missing)
-        if self.commitment_date:
-            if not has_ready:
-                self.arga_remaining_status = 'none_ready'
-                return 'check_stock'
-            self.arga_remaining_status = 'partial' if missing else route
+        route = 'cargo' if self.arga_cargo else 'pickup' if self.arga_pickup else False
+        day = fields.Datetime.context_timestamp(
+            self.with_context(tz='Europe/Berlin'), self.commitment_date).date() if self.commitment_date else None
+        booked = bool(day and day >= self._arga_today())
+        reserved = {l: self._arga_reserved_qty(l) for l in outstanding}
+        missing = outstanding.filtered(lambda l: l.product_uom_id.compare(
+            reserved[l], l.product_uom_qty - l.qty_delivered) < 0)
+        self.arga_at_risk = booked and bool(missing)
+        self.arga_stock_gap = self.stock_val == 'stock' and bool(missing)
+        if booked:
+            self.arga_remaining_status = 'reserve' if missing else route
             return 'appointment'
         if route:
             self.arga_remaining_status = route
             return 'external'
-        if has_ready:
-            if partial:
-                self.arga_remaining_status = 'tlb' if missing else 'stock'
-                return 'part_delivered'
-            return 'tlb' if missing else 'ready_warehouse'
-        confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
-        pending = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > l.qty_received)
-        covered = self._arga_pending_covers(missing, pending)
-        if partial:
-            self.arga_remaining_status = 'order' if covered else 'check'
-            return 'part_delivered'
-        if self.arga_stock_gap:
-            self.arga_remaining_status = 'reserve'
+        if not goods or self.delivery_status in ('cancel', 'full'):
+            self.arga_remaining_status = 'check'
             return 'check_stock'
-        if covered:
-            return 'production'
-        if any(po.receipt_status in ('partial', 'full') for po in confirmed):
+        if day:
+            self.arga_remaining_status = 'late'
+        if self.stock_val == 'stock' or not missing:
+            if missing:
+                self.arga_remaining_status = 'reserve'
+            return 'ready_warehouse'
+        confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
+        lines = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > 0)
+        if lines and all(po.receipt_status == 'full' for po in confirmed) and all(
+                l.product_id in lines.product_id for l in missing) and self._arga_supply_covers(
+                    missing, lines, reserved, received=True):
+            self.arga_stock_gap = True
             self.arga_remaining_status = 'reserve'
+            return 'ready_warehouse'
+        if self._arga_supply_covers(missing, lines, reserved):
+            return 'production'
+        if lines or any(reserved.values()):
+            self.arga_remaining_status = 'partial'
+        if not self.stock_val:
+            self.arga_remaining_status = 'check'
+            return 'check_stock'
         return 'waiting_purchase'
 
     @api.model
-    def _arga_pending_covers(self, missing, pending):
+    def _arga_supply_covers(self, missing, lines, reserved, received=False):
         for product in missing.product_id:
             unit = product.uom_id
             need = sum(l.product_uom_id._compute_quantity(
-                l.product_uom_qty - l.qty_delivered, unit, round=False)
-                for l in missing if l.product_id == product)
+                l.product_uom_qty - (0 if received else l.qty_delivered + reserved[l]),
+                unit, round=False) for l in missing if l.product_id == product)
             supply = sum(l.product_uom_id._compute_quantity(
-                l.product_qty - l.qty_received, unit, round=False)
-                for l in pending if l.product_id == product and len(l.order_id.arga_source_orders) == 1)
+                max(0, l.qty_received if received else l.product_qty - l.qty_received), unit, round=False)
+                for l in lines if l.product_id == product and len(l.order_id.arga_source_orders) == 1)
             if unit.compare(supply, need) < 0:
                 return False
-        return True
+        return bool(missing)
 
     @api.model
     def _arga_reserved_qty(self, line):
