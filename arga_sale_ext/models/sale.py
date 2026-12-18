@@ -1,10 +1,49 @@
 # -*- coding: utf-8 -*-
 
+from markupsafe import Markup
+
 from odoo import models, fields, api
 from odoo.exceptions import ValidationError
 
 class SaleOrderInh(models.Model):
     _inherit = 'sale.order'
+
+    arga_bestellstatus = fields.Html(
+        string='Bestellstatus', compute='_compute_arga_bestellstatus', compute_sudo=False)
+
+    @api.depends('name', 'company_id')
+    @api.depends_context('uid', 'company')
+    def _compute_arga_bestellstatus(self):
+        Purchase = self.env['purchase.order']
+        labels = {
+            'draft': ('Angebotsanfrage', '#fff1aa', '#694900'),
+            'sent': ('Angebotsanfrage', '#fff1aa', '#694900'),
+            'to approve': ('Zur Genehmigung', '#fff1aa', '#694900'),
+            'purchase': ('Bestellung bestätigt', '#ffcc80', '#653300'),
+            'done': ('Bestellung bestätigt', '#ffcc80', '#653300'),
+            'cancel': ('Storniert', '#ffc9c9', '#8b1616'),
+        }
+        for order in self:
+            order.arga_bestellstatus = False
+            if not order._origin.id or not Purchase.has_access('read'):
+                continue
+            # Read the same documents shown in the sales form, under the user's access rules.
+            source = order._origin
+            linked = (source.purchase_order_ids if 'purchase_order_ids' in source._fields
+                      else source.arga_purchase_ids)
+            purchases = Purchase.search([
+                ('company_id', '=', order.company_id.id), ('id', 'in', linked.ids),
+            ], order='id desc')
+            rows = []
+            for po in purchases:
+                label, bg, fg = labels.get(po.state, ('Prüfen', '#eeeeee', '#333333'))
+                rows.append(Markup(
+                    '<div class="d-flex flex-wrap gap-2 align-items-center">'
+                    '<span class="badge rounded-pill" style="background-color:%s;color:%s">%s</span>'
+                    '<a href="/odoo/m-purchase.order/%s" target="_blank" rel="noopener">%s</a></div>'
+                ) % (bg, fg, label, po.id, po.name))
+            order.arga_bestellstatus = Markup('').join(rows) if rows else Markup(
+                '<span class="badge rounded-pill text-bg-secondary">Keine Bestellung</span>')
 
     stock_val = fields.Selection([
         ('stock', 'Komplett ab Lager'),
