@@ -85,7 +85,7 @@ class SaleOrderInh(models.Model):
                 raise ValidationError('Bitte nur Kargo oder Selbstabholer auswählen.')
 
     sale_order_status = fields.Selection([
-        ('waiting_purchase', '1-WB'),
+        ('waiting_purchase', '1-WB - Sipariş verilecek'),
         ('production', '2-Bestellt'),
         ('ready_warehouse', '3-LB'),
         ('appointment', '4-Terminiert'),
