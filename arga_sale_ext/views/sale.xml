@@ -89,7 +89,7 @@
             <field name="arch" type="xml">
                 <xpath expr="//search" position="inside">
                     <separator/>
-                    <filter name="arga_wb" string="1-WB" domain="[('sale_order_status','=','waiting_purchase')]"/>
+                    <filter name="arga_wb" string="1-WB - Sipariş verilecek" domain="[('sale_order_status','=','waiting_purchase')]"/>
                     <filter name="arga_bestellt" string="2-Bestellt" domain="[('sale_order_status','=','production')]"/>
                     <filter name="arga_lb" string="3-LB" domain="[('sale_order_status','=','ready_warehouse')]"/>
                     <filter name="arga_booked" string="4-Terminiert" domain="[('sale_order_status','=','appointment')]"/>
