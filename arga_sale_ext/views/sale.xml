@@ -16,7 +16,8 @@
                      <field name="arga_workflow_color" column_invisible="1"/>
                      <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
                      <field name="arga_rest_color" column_invisible="1"/>
-                     <field name="arga_remaining_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
+                     <field name="arga_remaining_status" column_invisible="1"/>
+                     <field name="arga_live_notes" optional="show" widget="html" readonly="1"/>
                 </xpath>
             </field>
         </record>
@@ -35,7 +36,8 @@
                      <field name="arga_workflow_color" column_invisible="1"/>
                      <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
                      <field name="arga_rest_color" column_invisible="1"/>
-                     <field name="arga_remaining_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
+                     <field name="arga_remaining_status" column_invisible="1"/>
+                     <field name="arga_live_notes" optional="show" widget="html" readonly="1"/>
                      <field name="batch_payment_id" optional="show"/>
                 </xpath>
             </field>
@@ -65,7 +67,8 @@
                      <field name="arga_workflow_color" invisible="1"/>
                      <field name="sale_order_status" optional="show" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_workflow_color'}"/>
                      <field name="arga_rest_color" invisible="1"/>
-                     <field name="arga_remaining_status" invisible="not arga_remaining_status" class="arga_dispatch" widget="badge" options="{'color_field': 'arga_rest_color'}"/>
+                     <field name="arga_remaining_status" invisible="1"/>
+                     <field name="arga_live_notes" invisible="not arga_live_notes" widget="html" readonly="1"/>
                      <field name="po_receipt_status"/>
                 </xpath>
             </field>
@@ -97,7 +100,7 @@
                     <filter name="arga_alert" string="6-PRÜFEN" domain="[('sale_order_status','=','check_stock')]"/>
                     <filter name="arga_gg" string="7-GG" domain="[('sale_order_status','=','delivered')]"/>
                     <separator/>
-                    <filter name="arga_clear" string="3-LB ohne Warnung" domain="[('sale_order_status','=','ready_warehouse'),('arga_remaining_status','=',False)]"/>
+                    <filter name="arga_clear" string="3-LB ohne Warnung" domain="[('sale_order_status','=','ready_warehouse'),('arga_clear_lb','=',True)]"/>
                     <filter name="arga_due" string="Abzurechnen (GG)" domain="[('arga_invoice_due','=',True)]"/>
                     <filter name="arga_stock_gap" string="Bestandsfehler" domain="[('arga_stock_gap','=',True)]"/>
                     <filter name="arga_at_risk" string="Termin gefährdet" domain="[('arga_at_risk','=',True)]"/>

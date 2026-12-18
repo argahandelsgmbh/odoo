@@ -8,6 +8,108 @@ from odoo.exceptions import ValidationError
 class SaleOrderInh(models.Model):
     _inherit = 'sale.order'
 
+    arga_live_notes = fields.Html(
+        string='Notiz', compute='_compute_arga_live_notes', compute_sudo=True)
+    arga_clear_lb = fields.Boolean(
+        compute='_compute_arga_live_notes', compute_sudo=True, search='_search_arga_clear_lb')
+
+    @api.depends('state', 'sale_order_status', 'stock_val', 'commitment_date',
+                 'arga_cargo', 'arga_pickup', 'warehouse_id', 'company_id',
+                 'order_line.product_id', 'order_line.qty_delivered', 'order_line.product_uom_qty',
+                 'order_line.product_uom_id', 'order_line.move_ids.state', 'order_line.move_ids.quantity',
+                 'arga_purchase_ids.state', 'arga_purchase_ids.order_line.qty_received',
+                 'arga_purchase_ids.order_line.product_qty')
+    def _compute_arga_live_notes(self):
+        # Non-stored: re-evaluate on every form/list read, including stock and Berlin date.
+        today = self._arga_today()
+        balances = {}
+        for warehouse, orders in self.filtered(
+                lambda o: o.state in ('sale', 'done') and o.sale_order_status != 'delivered'
+                and o.warehouse_id).grouped('warehouse_id').items():
+            products = orders.order_line.product_id.filtered('is_storable')
+            products = products.with_company(warehouse.company_id).with_context(warehouse_id=warehouse.id)
+            balances[warehouse.id] = {p.id: p.qty_available for p in products}
+        for order in self:
+            warnings, route = order._arga_note_items(today, balances.get(order.warehouse_id.id, {}))
+            parts = [Markup('<span class="badge rounded-pill bg-danger text-white">%s</span>') % w
+                     for w in warnings]
+            if route:
+                parts.append(Markup('<span class="badge rounded-pill bg-info text-dark">%s</span>') % route)
+            order.arga_live_notes = Markup(' ').join(parts) if parts else False
+            order.arga_clear_lb = order.sale_order_status == 'ready_warehouse' and not parts
+
+    @api.model
+    def _search_arga_clear_lb(self, operator, value):
+        if operator not in ('in', 'not in', '=', '!='):
+            return NotImplemented
+        values = set(value) if operator in ('in', 'not in') else {value}
+        positive = operator in ('in', '=')
+        if len(values) != 1:
+            return [(1, '=', 1 if bool(values) == positive else 0)]
+        candidates = self.search([('sale_order_status', '=', 'ready_warehouse')])
+        ids = []
+        for start in range(0, len(candidates), 200):
+            ids.extend(candidates[start:start + 200].filtered('arga_clear_lb').ids)
+        return [('id', 'in' if (True in values) == positive else 'not in', ids)]
+
+    def _arga_note_items(self, today, balances):
+        if self.state not in ('sale', 'done') or self.sale_order_status == 'delivered':
+            return [], False
+        goods = self.order_line.filtered(lambda l: not l.display_type and not l.is_downpayment
+                                         and l.product_id.type == 'consu' and l.product_uom_qty > 0)
+        outstanding = goods.filtered(lambda l: l.product_uom_id.compare(l.qty_delivered, l.product_uom_qty) < 0)
+        if goods and not outstanding:
+            return [], False
+        warnings = []
+        route = 'Kargo' if self.arga_cargo else 'Selbstabholung' if self.arga_pickup else False
+        if not self.stock_val:
+            warnings.append('Beschaffungsart fehlt')
+        day = fields.Datetime.context_timestamp(
+            self.with_context(tz='Europe/Berlin'), self.commitment_date).date() if self.commitment_date else None
+        booked = day and day >= today
+        if day and day < today:
+            warnings.append('Termin abgelaufen')
+        source = self._origin
+        purchases = source.arga_purchase_ids
+        if 'purchase_order_ids' in source._fields:
+            purchases |= source.purchase_order_ids
+        confirmed = purchases.filtered(lambda po: po.company_id == self.company_id
+                                        and po.state in ('purchase', 'done'))
+        lines = confirmed.order_line.filtered(lambda l: l.product_id.type == 'consu' and l.product_qty > 0)
+        pending = lines.filtered(lambda l: l.product_uom_id.compare(l.qty_received, l.product_qty) < 0)
+        short = unreserved = quantity_issue = False
+        for product, items in outstanding.grouped('product_id').items():
+            unit = product.uom_id
+            demand = sum(l.product_uom_id._compute_quantity(
+                l.product_uom_qty - l.qty_delivered, unit, round=False) for l in items)
+            available = balances.get(product.id, 0)
+            if product.is_storable and (self.stock_val == 'stock' or booked or
+                                        self.sale_order_status == 'ready_warehouse' or (lines and not pending)):
+                if unit.compare(available, demand) < 0:
+                    short = True
+                elif any(l.product_uom_id.compare(self._arga_reserved_qty(l),
+                         l.product_uom_qty - l.qty_delivered) < 0 for l in items):
+                    unreserved = True
+            if lines and self.stock_val in ('mixed', 'order'):
+                ordered = sum(l.product_uom_id._compute_quantity(l.product_qty, unit, round=False)
+                              for l in lines if l.product_id == product)
+                if self.stock_val == 'mixed':
+                    incoming = sum(l.product_uom_id._compute_quantity(l.product_qty - l.qty_received,
+                                   unit, round=False) for l in pending if l.product_id == product)
+                    if product.is_storable and unit.compare(max(available, 0) + incoming, demand) < 0:
+                        quantity_issue = True
+                elif unit.compare(ordered, demand) < 0:
+                    quantity_issue = True
+        if short and (self.stock_val == 'stock' or not booked):
+            warnings.append('Bestand fehlt')
+        if unreserved:
+            warnings.append('Reservierung prüfen')
+        if booked and (short or (pending and self.stock_val != 'stock')):
+            warnings.append('Ware fehlt')
+        if quantity_issue:
+            warnings.append('Bestellmenge prüfen')
+        return warnings, route
+
     arga_bestellstatus = fields.Html(
         string='Bestellstatus', compute='_compute_arga_bestellstatus', compute_sudo=False)
 
