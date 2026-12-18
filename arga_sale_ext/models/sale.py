@@ -148,12 +148,22 @@ class SaleOrderInh(models.Model):
             return 'check_stock'
         if day:
             self.arga_remaining_status = 'late'
-        if self.stock_val == 'stock' or not missing:
+        if self.stock_val == 'stock':
             if missing:
                 self.arga_remaining_status = 'reserve'
             return 'ready_warehouse'
         confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
         lines = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > 0)
+        if not missing:
+            # Reserved outbound quantities can precede physical receipt.
+            products = outstanding.product_id
+            pending = any(
+                line.product_id in products
+                and line.order_id.receipt_status != 'full'
+                and line.product_uom_id.compare(line.qty_received, line.product_qty) < 0
+                for line in lines
+            )
+            return 'production' if pending else 'ready_warehouse'
         if lines and all(po.receipt_status == 'full' for po in confirmed) and all(
                 l.product_id in lines.product_id for l in missing) and self._arga_supply_covers(
                     missing, lines, reserved, received=True):
