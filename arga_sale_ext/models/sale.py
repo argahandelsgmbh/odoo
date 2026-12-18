@@ -108,8 +108,6 @@ class SaleOrderInh(models.Model):
             warnings.append('Ware fehlt')
         if quantity_issue:
             warnings.append('Bestellmenge prüfen')
-        if not warnings and self.sale_order_status == 'check_stock':
-            warnings.append('Prüfen')
         return warnings, route
 
     arga_bestellstatus = fields.Html(
