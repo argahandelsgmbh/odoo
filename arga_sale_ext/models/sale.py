@@ -96,7 +96,7 @@ class SaleOrderInh(models.Model):
 
     @api.depends(
         'delivery_status', 'order_line.qty_invoiced_posted', 'order_line.price_unit', 'order_line.discount',
-        'state', 'stock_val', 'commitment_date', 'company_id', 'arga_cargo', 'arga_pickup',
+        'state', 'warehouse_id', 'stock_val', 'commitment_date', 'company_id', 'arga_cargo', 'arga_pickup',
         'order_line.product_id.type', 'order_line.product_id.uom_id', 'order_line.is_downpayment',
         'order_line.product_uom_qty', 'order_line.product_uom_id',
         'order_line.qty_delivered', 'order_line.display_type',
@@ -148,50 +148,32 @@ class SaleOrderInh(models.Model):
             return 'check_stock'
         if day:
             self.arga_remaining_status = 'late'
-        if self.stock_val == 'stock':
-            if missing:
+        confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
+        lines = confirmed.order_line.filtered(
+            lambda l: l.product_id and l.product_id.type == 'consu' and l.product_qty > 0)
+        received = bool(lines) and all(po.receipt_status == 'full' for po in confirmed) and all(
+            l.product_uom_id.compare(l.qty_received, l.product_qty) >= 0 for l in lines)
+        if self.stock_val == 'stock' or received:
+            self.arga_stock_gap = bool(missing) or self._arga_insufficient_on_hand(outstanding)
+            if self.arga_stock_gap:
                 self.arga_remaining_status = 'reserve'
             return 'ready_warehouse'
-        confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
-        lines = confirmed.order_line.filtered(lambda l: l.product_id and l.product_qty > 0)
-        if not missing:
-            # Reserved outbound quantities can precede physical receipt.
-            products = outstanding.product_id
-            pending = any(
-                line.product_id in products
-                and line.order_id.receipt_status != 'full'
-                and line.product_uom_id.compare(line.qty_received, line.product_qty) < 0
-                for line in lines
-            )
-            return 'production' if pending else 'ready_warehouse'
-        if lines and all(po.receipt_status == 'full' for po in confirmed) and all(
-                l.product_id in lines.product_id for l in missing) and self._arga_supply_covers(
-                    missing, lines, reserved, received=True):
-            self.arga_stock_gap = True
-            self.arga_remaining_status = 'reserve'
-            return 'ready_warehouse'
-        if self._arga_supply_covers(missing, lines, reserved):
+        if lines:
             return 'production'
-        if lines or any(reserved.values()):
-            self.arga_remaining_status = 'partial'
-        if not self.stock_val:
+        if not self.stock_val or confirmed:
             self.arga_remaining_status = 'check'
             return 'check_stock'
         return 'waiting_purchase'
 
-    @api.model
-    def _arga_supply_covers(self, missing, lines, reserved, received=False):
-        for product in missing.product_id:
-            unit = product.uom_id
-            need = sum(l.product_uom_id._compute_quantity(
-                l.product_uom_qty - (0 if received else l.qty_delivered + reserved[l]),
-                unit, round=False) for l in missing if l.product_id == product)
-            supply = sum(l.product_uom_id._compute_quantity(
-                max(0, l.qty_received if received else l.product_qty - l.qty_received), unit, round=False)
-                for l in lines if l.product_id == product and len(l.order_id.arga_source_orders) == 1)
-            if unit.compare(supply, need) < 0:
-                return False
-        return bool(missing)
+    def _arga_insufficient_on_hand(self, outstanding):
+        demand = {}
+        for line in outstanding:
+            product = line.product_id
+            demand[product.id] = demand.get(product.id, 0.0) + line.product_uom_id._compute_quantity(
+                line.product_uom_qty - line.qty_delivered, product.uom_id, round=False)
+        products = outstanding.product_id.with_company(self.company_id).with_context(
+            warehouse_id=self.warehouse_id.id)
+        return any(p.uom_id.compare(p.qty_available, demand[p.id]) < 0 for p in products)
 
     @api.model
     def _arga_reserved_qty(self, line):
