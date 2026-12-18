@@ -46,9 +46,9 @@ class SaleOrderInh(models.Model):
                 '<span class="badge rounded-pill text-bg-secondary">Keine Bestellung</span>')
 
     stock_val = fields.Selection([
-        ('stock', 'Komplett ab Lager'),
-        ('order', 'Komplett auf Bestellung'),
-        ('mixed', 'Lager + Bestellung'),
+        ('stock', '100% STOK'),
+        ('order', '100% SIPARIS'),
+        ('mixed', 'STOK+SIPARIS'),
     ], string='Beschaffungsart', tracking=True, copy=False)
 
     @api.model
@@ -254,7 +254,7 @@ class SaleOrderInh(models.Model):
             if not order.stock_val and not order._arga_web_checkout():
                 raise ValidationError(
                     'Bitte wählen Sie vor der Auftragsbestätigung eine Beschaffungsart aus: '
-                    'Komplett ab Lager, Komplett auf Bestellung oder Lager + Bestellung.'
+                    '100% STOK, 100% SIPARIS oder STOK+SIPARIS.'
                 )
 
     def _arga_web_checkout(self):
