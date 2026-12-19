@@ -110,11 +110,59 @@ class SaleOrderInh(models.Model):
             warnings.append('Bestellmenge prüfen')
         return warnings, route
 
+    arga_incoming_details = fields.Html(
+        string='Wareneingang Status', compute='_compute_arga_bestellstatus', compute_sudo=False)
+
+    def _arga_linked_purchases(self):
+        self.ensure_one()
+        source = self._origin
+        if not source.id:
+            return self.env['purchase.order']
+        # Same exact origin as payment_from_so, without invoking its invoice/payment compute.
+        domain = [('company_id', '=', self.company_id.id)]
+        if 'purchase_order_ids' in source._fields:
+            if not source.name or source.name == '/':
+                return self.env['purchase.order']
+            domain.append(('origin', '=', source.name))
+        else:
+            domain.append(('id', 'in', source.arga_purchase_ids.ids))
+        return self.env['purchase.order'].search(domain, order='id desc')
+
+    def _arga_receipt_rows(self, purchases):
+        Picking = self.env['stock.picking']
+        receipt_labels = dict(purchases.fields_get(['receipt_status'], ['selection'])
+                              ['receipt_status']['selection'])
+        can_read = Picking.has_access('read')
+        states = (dict(Picking.fields_get(['state'], ['selection'])['state']['selection'])
+                  if can_read else {})
+        rows = []
+        for po in purchases:
+            if po.state not in ('purchase', 'done'):
+                continue
+            color = {'full': 'success', 'partial': 'info', 'pending': 'warning'}.get(
+                po.receipt_status, 'secondary')
+            rows.append(Markup(
+                '<div><strong>%s</strong> <span class="badge rounded-pill text-bg-%s">%s</span></div>'
+            ) % (po.name, color, receipt_labels.get(po.receipt_status, '—')))
+            if not can_read:
+                continue
+            receipts = Picking.search([
+                ('company_id', '=', po.company_id.id),
+                ('picking_type_id.code', '=', 'incoming'),
+                ('id', 'in', po.picking_ids.ids),
+            ], order='id')
+            for receipt in receipts:
+                rows.append(Markup(
+                    '<div><a href="/odoo/m-stock.picking/%s" target="_blank" rel="noopener">%s</a>'
+                    ' · %s</div>'
+                ) % (receipt.id, receipt.name, states.get(receipt.state, receipt.state)))
+        return Markup('').join(rows) or False
+
     arga_bestellstatus = fields.Html(
         string='Bestellstatus', compute='_compute_arga_bestellstatus', compute_sudo=False)
 
     @api.depends('name', 'company_id')
-    @api.depends_context('uid', 'company')
+    @api.depends_context('uid', 'company', 'lang')
     def _compute_arga_bestellstatus(self):
         Purchase = self.env['purchase.order']
         labels = {
@@ -127,15 +175,12 @@ class SaleOrderInh(models.Model):
         }
         for order in self:
             order.arga_bestellstatus = False
+            order.arga_incoming_details = False
             if not order._origin.id or not Purchase.has_access('read'):
                 continue
-            # Read the same documents shown in the sales form, under the user's access rules.
-            source = order._origin
-            linked = (source.purchase_order_ids if 'purchase_order_ids' in source._fields
-                      else source.arga_purchase_ids)
-            purchases = Purchase.search([
-                ('company_id', '=', order.company_id.id), ('id', 'in', linked.ids),
-            ], order='id desc')
+            purchases = order._arga_linked_purchases()
+            if purchases:
+                order.arga_incoming_details = order._arga_receipt_rows(purchases)
             rows = []
             for po in purchases:
                 label, bg, fg = labels.get(po.state, ('Prüfen', '#eeeeee', '#333333'))
@@ -289,7 +334,7 @@ class SaleOrderInh(models.Model):
             return 'check_stock'
         if day:
             self.arga_remaining_status = 'late'
-        confirmed = self.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
+        confirmed = self._arga_linked_purchases().filtered(lambda po: po.state in ('purchase', 'done'))
         lines = confirmed.order_line.filtered(
             lambda l: l.product_id and l.product_id.type == 'consu' and l.product_qty > 0)
         received = bool(lines) and all(po.receipt_status == 'full' for po in confirmed) and all(
@@ -334,7 +379,7 @@ class SaleOrderInh(models.Model):
     @api.depends('arga_purchase_ids.state', 'arga_purchase_ids.receipt_status')
     def _compute_receipt_status(self):
         for order in self:
-            purchase_orders = order.arga_purchase_ids.filtered(lambda po: po.state in ('purchase', 'done'))
+            purchase_orders = order._arga_linked_purchases().filtered(lambda po: po.state in ('purchase', 'done'))
 
             if not purchase_orders:
                 order.po_receipt_status = 'pending'
